@@ -1544,7 +1544,7 @@ $('p-stats').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches
 $('p-stats').addEventListener('click',e=>{if(e.target.closest('label.diain'))return;const r=e.target.closest('tr[data-m]');if(r&&r.dataset.m!==''&&+r.dataset.m>=0){stop();prog=+r.dataset.m;manualUntil=0;req()}});
 
 let source='';
-function load(text,name,opts){opts=opts||{};showMStop(null);text=String(text).replace(/\r\n?/g,'\n');
+function load(text,name,opts){opts=opts||{};showMStop(null);text=String(text).replace(/^\uFEFF/,'').replace(/\n\r\r|\r\n|\n\r|\r\r|\r|\n/g,'\n');
   source=text;store.set('bp-src',text.length<1.5e6?text:'');stop();
   cur=parse(text);dataId++;prog=cur.moves.length;lastLine=-2;lastDro='';cursorLine=-1;cursorProg=-1;
   const b=cur.stats.bb;cur.c0=cur.moves.length?[(b[0]+b[3])/2,(b[1]+b[4])/2,(b[2]+b[5])/2]:[0,0,0];
