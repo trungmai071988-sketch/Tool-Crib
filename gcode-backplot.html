@@ -325,7 +325,7 @@ td.n{font-family:var(--f-mono);font-size:13px;text-align:right}
       <button data-t="setup" role="tab">Setup</button>
     </div>
     <section class="pp" id="p-program">
-      <div class="pp-head"><span class="tag" id="editedTag" hidden>Edited</span><span class="pp-pos" id="lineInfo"></span><label><input type="checkbox" id="tFollow" checked> Follow</label><button class="mini" id="btnEdit" hidden title="Turn typing on for this big program. The whole program goes into a text box, which makes scrolling and playback slower until you turn it off again.">Edit</button><button class="mini" id="btnFind" title="Find and replace (Ctrl+F)">Find</button><button class="mini" id="btnRevert" title="Throw away your edits and go back to the loaded program">Revert</button><button class="mini" id="btnCopy" title="Copy the whole program">Copy</button></div>
+      <div class="pp-head"><span class="tag" id="editedTag" hidden>Edited</span><span class="pp-pos" id="lineInfo"></span><label><input type="checkbox" id="tFollow" checked> Follow</label><button class="mini" id="btnEdit" hidden title="Empty the edit box and go back to the quick listing. Your edits are kept.">Fast</button><button class="mini" id="btnFind" title="Find and replace (Ctrl+F)">Find</button><button class="mini" id="btnRevert" title="Throw away your edits and go back to the loaded program">Revert</button><button class="mini" id="btnCopy" title="Copy the whole program">Copy</button></div>
       <div class="fbar" id="fbar" hidden>
         <div class="frow"><input id="fFind" type="text" placeholder="Find" spellcheck="false" autocomplete="off" aria-label="Find"><button class="mini fnav" id="fPrev" title="Find previous (Shift+F3 or Shift+Enter)" aria-label="Find previous">▲</button><button class="mini fnav" id="fNext" title="Find next (F3 or Enter)" aria-label="Find next">▼</button><span class="fcount" id="fCount" role="status"></span><button class="mini fnav" id="fClose" title="Close (Esc)" aria-label="Close find">✕</button></div>
         <div class="frow"><input id="fRep" type="text" placeholder="Replace with" spellcheck="false" autocomplete="off" aria-label="Replace with"><button class="mini" id="fRepOne" title="Replace this one and go to the next (Enter in the Replace box)">Replace</button><button class="mini" id="fRepAll" title="Replace every match in the program">Replace all</button><button class="mini" id="fUndo" hidden title="Put back everything Replace all changed">Undo</button><label><input type="checkbox" id="fCase"> Match case</label><label title="T1 finds T1 but not T12. Z3 finds Z3 and Z3. but not Z3.5"><input type="checkbox" id="fWord"> Whole word</label></div>
@@ -1151,7 +1151,7 @@ function advance(dt){if(!cur||!cur.moves.length){stop();return}
   if(st&&prog>=lim){prog=lim;stop();showMStop(st);return}
   if(prog>=mv.length){prog=mv.length;stop()}}
 function showMStop(s){const e=$('mStop');if(!s){e.hidden=true;return}e.dataset.mi=s[0];e.textContent=`M0${s[2]} ${s[2]?'optional stop':'program stop'} · line ${s[1]+1} · press ▶ to go on`;e.hidden=false}
-function play(){if(!cur||!cur.moves.length)return;if(prog>=cur.moves.length)prog=0;showMStop(null);playing=true;manualUntil=0;hideEd();$('playIco').innerHTML='<path d="M3 2h4v12H3zM9 2h4v12H9z"/>';$('bPlay').title='Pause';req()}
+function play(){if(!cur||!cur.moves.length)return;if(prog>=cur.moves.length)prog=0;showMStop(null);playing=true;manualUntil=0;hideEd();parkEd();$('playIco').innerHTML='<path d="M3 2h4v12H3zM9 2h4v12H9z"/>';$('bPlay').title='Pause';req()}
 function stop(){playing=false;$('playIco').innerHTML='<path d="M4 2l10 6-10 6z"/>';$('bPlay').title='Play';req()}
 
 /* ---------------- Program listing (virtualized, highlight follows) ---------------- */
@@ -1162,22 +1162,17 @@ let LH=22;  // real line pitch of the editor; at 90% / 67% zoom it is not exactl
    (about 15-25 ms each time on an 88,000-line program). The coloured listing in front of it is what you see anyway, so while playing
    it scrolls on its own; the edit box comes back (in a few ms, its layout is kept) when you pause, step, click or press a key. */
 let edHidden=true,maxLen=0;
-// Clicking the listing used to drop the whole program into the real edit box (4 MB / 182,000 lines on a DNC file).
-// The browser then does per-line work on that box for the rest of the session, so everything stays slow until reload.
-// Past this many lines the listing stays virtual: a click jumps the backplot to that line instead of opening the editor.
-const BIG_ED=50000;let bigEdit=false;
-const edBig=()=>liveLines.length>BIG_ED;const edTooBig=()=>edBig()&&!bigEdit;
-function syncEditBtn(){const b=$('btnEdit');if(!b)return;b.hidden=!edBig();
-  b.textContent=bigEdit?'Fast':'Edit';b.classList.toggle('on',bigEdit);
-  b.title=bigEdit?'Go back to the fast listing. Typing turns off; your edits are kept.'
-    :'Turn typing on for this big program. The whole program goes into a text box, which makes scrolling and playback slower until you turn it off again.';}
-function setBigEdit(on){
-  if(on===bigEdit)return;
-  bigEdit=on;
-  if(on){showEd();ed.focus({preventScroll:true});}
-  else{hideEd();if(edPend==null){edPend=ed.value;ed.value=''}}
-  syncEditBtn();
-}
+// A browser text box holding 4 MB / 180,000 lines costs the browser per-line work for as long as it holds them,
+// so the whole session stays slow once one click has filled it. Clicking still edits, at any size; the box is
+// emptied again on Play (and by the Fast button), which puts the text back in edPend and restores the quick listing.
+const BIG_ED=50000;
+const edBig=()=>liveLines.length>BIG_ED;
+const edFilled=()=>edPend==null;
+function parkEd(){if(!edBig()||!edFilled())return false;hideEd();edPend=ed.value;ed.value='';syncEditBtn();return true}
+function syncEditBtn(){const b=$('btnEdit');if(!b)return;const on=edBig()&&edFilled();b.hidden=!on;
+  b.textContent='Fast';b.classList.toggle('on',true);
+  b.title='Empty the edit box and go back to the quick listing. Your edits are kept.';}
+
 // program text waiting to go into the edit box: putting 4 MB into it takes seconds, so it only happens the first time you edit
 let edPend=null;
 const getText=()=>edPend!=null?edPend:ed.value;
@@ -1227,7 +1222,6 @@ vs.addEventListener('pointerdown',e=>{if(e.button!==0||!edHidden)return;
   e.preventDefault();const ln=Math.max(0,Math.min(liveLines.length-1,Math.floor((e.clientY-r.top+vs.scrollTop)/RH)));
   const col=Math.max(0,Math.min(liveLines[ln].length,Math.round((e.clientX-r.left+vs.scrollLeft-numW)/(charW()||8.4))));
   if(playing)stop();
-  if(edTooBig()){setCursorLine(ln,true,false);return}   // big program: jump to the line, keep the fast listing
   showEd();const p=lineStarts[ln]+col;ed.focus({preventScroll:true});try{ed.setSelectionRange(p,p)}catch(_){}caretLine=-1;caretMoved()});
 ed.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==ed)hideEd()},0));
 let navScroll=false,followT=0;
@@ -1336,7 +1330,7 @@ function setText(t){F.own=true;if(edPend!=null)edPend=t;else ed.value=t;ed.dispa
 ed.addEventListener('input',()=>{if(!F.own&&F.undoText!=null){F.undoText=null;$('fUndo').hidden=true}});   // any later edit by hand ends the Undo offer
 $('fUndo').onclick=()=>{if(F.undoText==null)return;const st=scrTop(),sl=scrLeft();setText(F.undoText);F.undoText=null;$('fUndo').hidden=true;
   setScr(st,sl);syncLayer();fBuild();rFrom=rTo=0;renderRows(true);fCount('Undone')};
-$('btnEdit').onclick=()=>setBigEdit(!bigEdit);
+$('btnEdit').onclick=()=>{parkEd();renderRows(true)};
 $('btnFind').onclick=()=>F.on?closeFind():openFind(false);
 $('fClose').onclick=closeFind;$('fNext').onclick=()=>fGo(1);$('fPrev').onclick=()=>fGo(-1);
 $('fRepOne').onclick=fReplaceOne;$('fRepAll').onclick=fReplaceAll;
@@ -1566,7 +1560,7 @@ $('p-stats').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches
 $('p-stats').addEventListener('click',e=>{if(e.target.closest('label.diain'))return;const r=e.target.closest('tr[data-m]');if(r&&r.dataset.m!==''&&+r.dataset.m>=0){stop();prog=+r.dataset.m;manualUntil=0;req()}});
 
 let source='';
-function load(text,name,opts){opts=opts||{};showMStop(null);bigEdit=false;text=String(text).replace(/^\uFEFF/,'').replace(/\n\r\r|\r\n|\n\r|\r\r|\r|\n/g,'\n');
+function load(text,name,opts){opts=opts||{};showMStop(null);text=String(text).replace(/^\uFEFF/,'').replace(/\n\r\r|\r\n|\n\r|\r\r|\r|\n/g,'\n');
   source=text;store.set('bp-src',text.length<1.5e6?text:'');stop();
   cur=parse(text);dataId++;prog=cur.moves.length;lastLine=-2;lastDro='';cursorLine=-1;cursorProg=-1;
   const b=cur.stats.bb;cur.c0=cur.moves.length?[(b[0]+b[3])/2,(b[1]+b[4])/2,(b[2]+b[5])/2]:[0,0,0];
