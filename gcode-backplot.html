@@ -111,7 +111,10 @@ button{cursor:pointer}
 /* view mode: the browser edit box (whole program) is switched off - it is slow with big programs; on only while you edit */
 #edWrap{position:absolute;inset:0;z-index:2;content-visibility:hidden;pointer-events:none}
 .code.editing #edWrap{content-visibility:visible;pointer-events:auto}
-.code.editing #vScroll{visibility:hidden}
+.code.editing:not(.win) #vScroll{visibility:hidden}
+/* window mode: the box holds a slice of the program and does not scroll; the listing's scrollbar drives both */
+.code.editing.win #edWrap{overflow:hidden}
+.code.editing.win #codeText{inset:auto;left:0;top:0;overflow:hidden;will-change:transform}
 #codeText{position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;outline:none;resize:none;background:transparent;color:transparent;caret-color:var(--ink);
   font-family:var(--f-mono);font-size:inherit;font-weight:400;line-height:22px;letter-spacing:normal;tab-size:4;white-space:pre;overflow:auto;padding:0 14px 0 var(--numw,58px);z-index:2}
 #codeText::selection{background:color-mix(in srgb,var(--accent) 38%,transparent);color:transparent}
@@ -120,7 +123,6 @@ button{cursor:pointer}
 .mini{border:1px solid var(--line);background:var(--bg);border-radius:5px;padding:3px 9px;font-size:12px;color:var(--muted)}
 .mini:hover{color:var(--ink);border-color:var(--muted)}
 #btnRevert{display:none}
-#btnEdit.on{background:var(--accent);color:#06181d;border-color:var(--accent)}
 /* Find / replace bar (Ctrl+F, Ctrl+H, F3) */
 .fbar{display:flex;flex-direction:column;gap:6px;padding:7px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
 .fbar[hidden]{display:none}
@@ -325,7 +327,7 @@ td.n{font-family:var(--f-mono);font-size:13px;text-align:right}
       <button data-t="setup" role="tab">Setup</button>
     </div>
     <section class="pp" id="p-program">
-      <div class="pp-head"><span class="tag" id="editedTag" hidden>Edited</span><span class="pp-pos" id="lineInfo"></span><label><input type="checkbox" id="tFollow" checked> Follow</label><button class="mini" id="btnEdit" hidden title="Empty the edit box and go back to the quick listing. Your edits are kept.">Fast</button><button class="mini" id="btnFind" title="Find and replace (Ctrl+F)">Find</button><button class="mini" id="btnRevert" title="Throw away your edits and go back to the loaded program">Revert</button><button class="mini" id="btnCopy" title="Copy the whole program">Copy</button></div>
+      <div class="pp-head"><span class="tag" id="editedTag" hidden>Edited</span><span class="pp-pos" id="lineInfo"></span><label><input type="checkbox" id="tFollow" checked> Follow</label><button class="mini" id="btnFind" title="Find and replace (Ctrl+F)">Find</button><button class="mini" id="btnRevert" title="Throw away your edits and go back to the loaded program">Revert</button><button class="mini" id="btnCopy" title="Copy the whole program">Copy</button></div>
       <div class="fbar" id="fbar" hidden>
         <div class="frow"><input id="fFind" type="text" placeholder="Find" spellcheck="false" autocomplete="off" aria-label="Find"><button class="mini fnav" id="fPrev" title="Find previous (Shift+F3 or Shift+Enter)" aria-label="Find previous">▲</button><button class="mini fnav" id="fNext" title="Find next (F3 or Enter)" aria-label="Find next">▼</button><span class="fcount" id="fCount" role="status"></span><button class="mini fnav" id="fClose" title="Close (Esc)" aria-label="Close find">✕</button></div>
         <div class="frow"><input id="fRep" type="text" placeholder="Replace with" spellcheck="false" autocomplete="off" aria-label="Replace with"><button class="mini" id="fRepOne" title="Replace this one and go to the next (Enter in the Replace box)">Replace</button><button class="mini" id="fRepAll" title="Replace every match in the program">Replace all</button><button class="mini" id="fUndo" hidden title="Put back everything Replace all changed">Undo</button><label><input type="checkbox" id="fCase"> Match case</label><label title="T1 finds T1 but not T12. Z3 finds Z3 and Z3. but not Z3.5"><input type="checkbox" id="fWord"> Whole word</label></div>
@@ -1151,7 +1153,7 @@ function advance(dt){if(!cur||!cur.moves.length){stop();return}
   if(st&&prog>=lim){prog=lim;stop();showMStop(st);return}
   if(prog>=mv.length){prog=mv.length;stop()}}
 function showMStop(s){const e=$('mStop');if(!s){e.hidden=true;return}e.dataset.mi=s[0];e.textContent=`M0${s[2]} ${s[2]?'optional stop':'program stop'} · line ${s[1]+1} · press ▶ to go on`;e.hidden=false}
-function play(){if(!cur||!cur.moves.length)return;if(prog>=cur.moves.length)prog=0;showMStop(null);playing=true;manualUntil=0;hideEd();parkEd();$('playIco').innerHTML='<path d="M3 2h4v12H3zM9 2h4v12H9z"/>';$('bPlay').title='Pause';req()}
+function play(){if(!cur||!cur.moves.length)return;if(prog>=cur.moves.length)prog=0;showMStop(null);playing=true;manualUntil=0;hideEd();$('playIco').innerHTML='<path d="M3 2h4v12H3zM9 2h4v12H9z"/>';$('bPlay').title='Pause';req()}
 function stop(){playing=false;$('playIco').innerHTML='<path d="M4 2l10 6-10 6z"/>';$('bPlay').title='Play';req()}
 
 /* ---------------- Program listing (virtualized, highlight follows) ---------------- */
@@ -1162,43 +1164,107 @@ let LH=22;  // real line pitch of the editor; at 90% / 67% zoom it is not exactl
    (about 15-25 ms each time on an 88,000-line program). The coloured listing in front of it is what you see anyway, so while playing
    it scrolls on its own; the edit box comes back (in a few ms, its layout is kept) when you pause, step, click or press a key. */
 let edHidden=true,maxLen=0;
-// A browser text box holding 4 MB / 180,000 lines costs the browser per-line work for as long as it holds them,
-// so the whole session stays slow once one click has filled it. Clicking still edits, at any size; the box is
-// emptied again on Play (and by the Fast button), which puts the text back in edPend and restores the quick listing.
-const BIG_ED=50000;
-const edBig=()=>liveLines.length>BIG_ED;
-const edFilled=()=>edPend==null;
-function parkEd(){if(!edBig()||!edFilled())return false;hideEd();edPend=ed.value;ed.value='';syncEditBtn();return true}
-function syncEditBtn(){const b=$('btnEdit');if(!b)return;const on=edBig()&&edFilled();b.hidden=!on;
-  b.textContent='Fast';b.classList.toggle('on',true);
-  b.title='Empty the edit box and go back to the quick listing. Your edits are kept.';}
+/* A browser text box costs the browser layout work for every line it holds, on EVERY keystroke. Measured in
+   Chrome on a plain text box: about 2 ms a key at 2,000 lines, 20 ms at 20,000, 200-400 ms at 176,000. That
+   is the whole of the old typing lag, and no amount of care in this page could have fixed it - the box simply
+   must not hold the whole program. It now holds a window of WIN lines around wherever you are working.
+   The program itself lives in liveLines, and the coloured listing drawn in front of the box comes from that,
+   so the whole program is still on screen and still scrolls; only the typing window moves. */
+const WIN=4000,WINEDGE=600;
+let winFrom=0,winTo=0,winBase=0;          // the lines now in the box, and their character offset in the program
+const bigProg=()=>liveLines.length>WIN;   // long enough to be worth windowing
+const winOn=()=>!edHidden&&bigProg();     // the box is showing a window right now
+const edScroll=()=>!edHidden&&!bigProg(); // short program: the box scrolls itself, exactly as it always did
 
 // program text waiting to go into the edit box: putting 4 MB into it takes seconds, so it only happens the first time you edit
 let edPend=null;
-const getText=()=>edPend!=null?edPend:ed.value;
-const selS=()=>edPend!=null?(lineStarts[Math.max(0,shownLine())]||0):ed.selectionStart,selE=()=>edPend!=null?selS():ed.selectionEnd;
-function setSel(a,b){if(edPend==null)try{ed.setSelectionRange(a,b)}catch(_){}}
-function fillEd(){if(edPend!=null){const t=edPend;edPend=null;ed.value=t}}
+const noBox=()=>edPend!=null||(edHidden&&bigProg());   // the program is not in the box at the moment
+const getText=()=>edPend!=null?edPend:(bigProg()?liveLines.join('\n'):ed.value);
+const selS=()=>noBox()?(lineStarts[Math.max(0,shownLine())]||0):ed.selectionStart+winBase;
+const selE=()=>noBox()?selS():ed.selectionEnd+winBase;
+function setSel(a,b){if(noBox())return;if(winOn())winCover(lineOfPos(a));
+  try{ed.setSelectionRange(Math.max(0,a-winBase),Math.max(0,b-winBase))}catch(_){}}
+function fillEd(){if(edPend!=null){const t=edPend;edPend=null;if(!bigProg())ed.value=t}}
 const vs=$('vScroll'),vSp=$('vSpacer');
-const scrTop=()=>edHidden?vs.scrollTop:ed.scrollTop,scrLeft=()=>edHidden?vs.scrollLeft:ed.scrollLeft;
+const scrTop=()=>edScroll()?ed.scrollTop:vs.scrollTop,scrLeft=()=>edScroll()?ed.scrollLeft:vs.scrollLeft;
 const boxH={vs:0,ed:0};try{new ResizeObserver(es=>{for(const e of es)boxH[e.target===vs?'vs':'ed']=e.target.clientHeight}).observe(vs)}catch(_){}
-const scrH=()=>(edHidden?boxH.vs||vs.clientHeight:boxH.ed||ed.clientHeight)||400,scrW=()=>(edHidden?vs.clientWidth:ed.clientWidth)||400;
-function setScr(t,l){const el=edHidden?vs:ed;if(t!=null)el.scrollTop=t;if(l!=null)el.scrollLeft=l}
+const scrH=()=>(edScroll()?boxH.ed||ed.clientHeight:boxH.vs||vs.clientHeight)||400,scrW=()=>(edScroll()?ed.clientWidth:vs.clientWidth)||400;
+function setScr(t,l){const el=edScroll()?ed:vs;if(t!=null)el.scrollTop=t;if(l!=null)el.scrollLeft=l}
 const edTopNow=scrTop,edLeftNow=scrLeft;
-function sizeSpacer(){try{syncEditBtn()}catch(e){}
-  vSp.style.height=(liveLines.length*RH+2)+'px';vSp.style.width=Math.ceil(numW+maxLen*(charW()||8.4)+40)+'px'}
-function hideEd(){if(edHidden)return;const line=ed.scrollTop/LH,l=ed.scrollLeft;edHidden=true;if(document.activeElement===ed)ed.blur();
-  codeBox.classList.remove('editing');LH=RH;sizeSpacer();vs.scrollTop=line*RH;vs.scrollLeft=l;syncLayer();rFrom=rTo=0;renderRows(true);if(lastLine>=0)hlbar.style.transform=`translateY(${(lastLine*LH).toFixed(3)}px)`}
-function showEd(){if(!edHidden)return;fillEd();const line=vs.scrollTop/RH,l=vs.scrollLeft;codeBox.classList.add('editing');edHidden=false;measureLH();
-  ed.scrollTop=line*LH;ed.scrollLeft=l;syncLayer();rFrom=rTo=0;renderRows(true);if(lastLine>=0)hlbar.style.transform=`translateY(${(lastLine*LH).toFixed(3)}px)`}
-function measureLH(){if(edHidden){LH=RH;return false}const n=liveLines.length,sh=ed.scrollHeight;const v=(n>0&&sh>ed.clientHeight+2)?sh/n:RH;CW=0;if(Math.abs(v-LH)>1e-7){LH=v;return true}return false}
+let spcH='',spcW='';
+function sizeSpacer(){const P=edHidden?RH:LH;
+  const h=(liveLines.length*P+2)+'px',w=Math.ceil(numW+maxLen*(charW()||8.4)+40)+'px';
+  if(h!==spcH){spcH=h;vSp.style.height=h}if(w!==spcW){spcW=w;vSp.style.width=w}}
+const edWrap=$('edWrap');
+/* put a stretch of the program, centred on a line, into the box */
+function setWin(center,force){
+  const n=liveLines.length;
+  if(!winOn()){winFrom=0;winTo=n;winBase=0;return false}
+  let from=Math.max(0,Math.round(center-WIN/2)),to=Math.min(n,from+WIN);from=Math.max(0,to-WIN);
+  if(!force&&from===winFrom&&to===winTo)return false;
+  const foc=document.activeElement===ed,a=foc?selS():-1,b=foc?selE():-1;
+  winFrom=from;winTo=to;winBase=lineStarts[from]||0;
+  ed.value=liveLines.slice(from,to).join('\n');
+  if(foc&&a>=0){const lo=winBase,hi=winBase+ed.value.length;
+    try{ed.setSelectionRange(Math.min(Math.max(a,lo),hi)-winBase,Math.min(Math.max(b,lo),hi)-winBase)}catch(_){}
+    caretLine=lineOfPos(selS())}   // the cursor was only shifted to stay in the box: do not let that move the window again
+  sizeEdWin();return true}
+/* keep a line inside the box, with room around it to type and arrow about */
+function winCover(ln){if(!winOn())return false;
+  if(ln-winFrom>=WINEDGE&&winTo-ln>WINEDGE)return false;
+  if(winFrom===0&&ln<WINEDGE)return false;
+  if(winTo===liveLines.length&&liveLines.length-ln<=WINEDGE)return false;
+  return setWin(ln)}
+let edW='',edH='';
+function sizeEdWin(){if(!winOn())return;
+  const sbw=Math.max(0,vs.offsetWidth-vs.clientWidth),sbh=Math.max(0,vs.offsetHeight-vs.clientHeight);
+  edWrap.style.right=sbw+'px';edWrap.style.bottom=sbh+'px';   // leave the listing's scrollbars clickable
+  const w=Math.ceil(numW+maxLen*(charW()||8.4)+40)+'px',h=Math.ceil((winTo-winFrom)*LH+4)+'px';
+  if(w!==edW){edW=w;ed.style.width=w}if(h!==edH){edH=h;ed.style.height=h}   // style writes here cost a relayout
+  posEdWin()}
+function posEdWin(){if(!winOn())return;
+  ed.style.transform=`translate(${(-vs.scrollLeft).toFixed(2)}px,${(winFrom*LH-vs.scrollTop).toFixed(2)}px)`}
+function hideEd(){if(edHidden)return;const wasWin=winOn();
+  const line=(wasWin?vs.scrollTop:ed.scrollTop)/LH,l=wasWin?vs.scrollLeft:ed.scrollLeft;
+  edHidden=true;lhOK=false;if(document.activeElement===ed)ed.blur();
+  codeBox.classList.remove('editing');
+  if(wasWin){codeBox.classList.remove('win');ed.value='';ed.removeAttribute('style');edWrap.removeAttribute('style');winFrom=winTo=0;winBase=0}
+  LH=RH;sizeSpacer();vs.scrollTop=line*RH;vs.scrollLeft=l;syncLayer();rFrom=rTo=0;renderRows(true);
+  if(lastLine>=0)hlbar.style.transform=`translateY(${(lastLine*LH).toFixed(3)}px)`}
+function showEd(){if(!edHidden)return;const line=vs.scrollTop/RH,l=vs.scrollLeft;
+  codeBox.classList.add('editing');edHidden=false;
+  if(bigProg()){codeBox.classList.add('win');edPend=null;
+    winFrom=winTo=-1;setWin(line+((boxH.vs||vs.clientHeight||400)/RH)/2,true);
+    measureLH(true);sizeSpacer();vs.scrollTop=line*LH;vs.scrollLeft=l;sizeEdWin()}
+  else{codeBox.classList.remove('win');fillEd();measureLH(true);sizeSpacer();ed.scrollTop=line*LH;ed.scrollLeft=l}
+  syncLayer();rFrom=rTo=0;renderRows(true);if(lastLine>=0)hlbar.style.transform=`translateY(${(lastLine*LH).toFixed(3)}px)`}
+/* Reading ed.scrollHeight makes the browser lay out the whole text box. On a 176,000-line program that is
+   over a second of work, and setLive() called it on every keystroke, so typing crawled. Line height depends
+   on the font and the box, never on the text, so on a big program it is measured once when the box opens
+   (and again on resize) and reused while you type. Small programs re-measure every time - it costs nothing. */
+let lhOK=false;
+function measureLH(force){if(edHidden){LH=RH;lhOK=false;return false}
+  if(lhOK&&!force)return false;
+  let v=RH;
+  if(winOn()){const n=winTo-winFrom,hh=ed.style.height,ov=ed.style.overflow;   // measure the window against one screen
+    ed.style.height=(boxH.vs||vs.clientHeight||400)+'px';ed.style.overflow='auto';
+    const sh=ed.scrollHeight,ch=ed.clientHeight;if(n>0&&sh>ch+2)v=sh/n;
+    ed.style.height=hh;ed.style.overflow=ov}
+  else{const n=liveLines.length,sh=ed.scrollHeight;v=(n>0&&sh>ed.clientHeight+2)?sh/n:RH}
+  CW=0;lhOK=true;
+  if(Math.abs(v-LH)>1e-7){LH=v;return true}return false}
 const RH=22,codeBox=$('code'),layer=$('layer'),hlLayer=$('hlLayer'),rowsEl=$('rows'),hlbar=$('hlbar'),ed=$('codeText');
 try{new ResizeObserver(es=>{for(const e of es)boxH.ed=e.target.clientHeight}).observe(ed)}catch(_){}
-let rFrom=0,rTo=0,lineSev=null,manualUntil=0,liveLines=[],lineStarts=new Uint32Array(1),origText='';
+let rFrom=0,rTo=0,lineSev=null,manualUntil=0,liveLines=[],lineStarts=new Uint32Array(1),origText='',liveChars=0;
 let numW=58;
-function setLive(text){F.dirty=true;liveLines=text.split('\n');const ls=new Uint32Array(liveLines.length);let p=0;for(let i=0;i<liveLines.length;i++){ls[i]=p;p+=liveLines[i].length+1}lineStarts=ls;
-  numW=String(liveLines.length).length*10+26;codeBox.style.setProperty('--numw',numW+'px');
-  let mx=0;for(const l of liveLines)if(l.length>mx)mx=l.length;maxLen=mx;measureLH();if(edHidden)sizeSpacer()}
+/* everything that has to follow a change to liveLines; no text box work, so it is cheap per keystroke */
+function relive(){F.dirty=true;const n=liveLines.length,ls=new Uint32Array(n);let p=0;
+  for(let i=0;i<n;i++){ls[i]=p;p+=liveLines[i].length+1}lineStarts=ls;liveChars=Math.max(0,p-1);
+  if(winTo>n)winTo=n;if(winFrom>winTo)winFrom=winTo;winBase=lineStarts[winFrom]||0;
+  numW=String(n).length*10+26;codeBox.style.setProperty('--numw',numW+'px');
+  let mx=0;for(const l of liveLines)if(l.length>mx)mx=l.length;maxLen=mx;
+  sizeSpacer();if(winOn())sizeEdWin()}
+function setLive(text){liveLines=text.split('\n');relive();measureLH()}
 function lineOfPos(pos){let lo=0,hi=lineStarts.length-1;while(lo<hi){const mid=(lo+hi+1)>>1;if(lineStarts[mid]<=pos)lo=mid;else hi=mid-1}return lo}
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function hl(s){let out='';let i=0;const re=/\([^)]*\)?|;.*$/g;let m;while((m=re.exec(s))){out+=hlw(s.slice(i,m.index))+`<span class="k-c">${esc(m[0])}</span>`;i=m.index+m[0].length}return out+hlw(s.slice(i))}
@@ -1212,17 +1278,25 @@ function renderRows(force){
   rowsEl.innerHTML=out;rFrom=s2;rTo=e2;drawHits(s2,e2);
 }
 function syncLayer(){const t=edTopNow();layer.style.transform=`translate(${-edLeftNow()}px,${-t}px)`;hlLayer.style.transform=`translateY(${-t}px)`}
-ed.addEventListener('scroll',()=>{if(!edHidden){syncLayer();renderRows(false)}},{passive:true});
-vs.addEventListener('scroll',()=>{if(edHidden){syncLayer();renderRows(false)}},{passive:true});
+ed.addEventListener('scroll',()=>{if(edScroll()){syncLayer();renderRows(false)}},{passive:true});
+vs.addEventListener('scroll',()=>{if(edScroll())return;syncLayer();
+  if(winOn()){const top=vs.scrollTop/LH,bot=top+scrH()/LH;
+    // scrolled clean off the stretch being edited: drop back to the plain listing, a click there starts editing again
+    if(bot<winFrom+2||top>winTo-2){hideEd();return}
+    posEdWin();winCover(Math.round((top+bot)/2))}
+  renderRows(false)},{passive:true});
+// in window mode the box has nothing to scroll, so the wheel over it drives the listing's scrollbar instead
+ed.addEventListener('wheel',e=>{if(!winOn())return;const k=e.deltaMode===1?LH:e.deltaMode===2?scrH():1;
+  vs.scrollTop+=e.deltaY*k;vs.scrollLeft+=e.deltaX*k;e.preventDefault()},{passive:false});
 for(const ev of ['wheel','touchstart'])for(const el of [ed,vs])el.addEventListener(ev,()=>{manualUntil=performance.now()+2500},{passive:true});
-new ResizeObserver(()=>{if(edHidden){sizeSpacer();renderRows(false);return}if(measureLH()){rFrom=rTo=0;renderRows(true);lastLine=-2;req()}else renderRows(false)}).observe(codeBox);
+new ResizeObserver(()=>{if(edHidden){sizeSpacer();renderRows(false);return}if(measureLH(true)){rFrom=rTo=0;renderRows(true);lastLine=-2;req()}else renderRows(false)}).observe(codeBox);
 // click in the listing: switch the edit box on and put the typing cursor where you clicked (stops playback)
 vs.addEventListener('pointerdown',e=>{if(e.button!==0||!edHidden)return;
   const r=vs.getBoundingClientRect();if(e.clientX-r.left>=vs.clientWidth||e.clientY-r.top>=vs.clientHeight)return;   // on a scrollbar: let it scroll
   e.preventDefault();const ln=Math.max(0,Math.min(liveLines.length-1,Math.floor((e.clientY-r.top+vs.scrollTop)/RH)));
   const col=Math.max(0,Math.min(liveLines[ln].length,Math.round((e.clientX-r.left+vs.scrollLeft-numW)/(charW()||8.4))));
   if(playing)stop();
-  showEd();const p=lineStarts[ln]+col;ed.focus({preventScroll:true});try{ed.setSelectionRange(p,p)}catch(_){}caretLine=-1;caretMoved()});
+  showEd();const p=lineStarts[ln]+col;if(winOn())setWin(ln);ed.focus({preventScroll:true});setSel(p,p);caretLine=-1;caretMoved()});
 ed.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==ed)hideEd()},0));
 let navScroll=false,followT=0;
 function showLine(ln){
@@ -1236,30 +1310,44 @@ function showLine(ln){
 }
 /* typing cursor in the program drives the plot, like CIMCO */
 let caretLine=-1;
-function caretMoved(){if(document.activeElement!==ed||!cur)return;const l=lineOfPos(ed.selectionStart);if(l===caretLine)return;caretLine=l;setCursorLine(l,true,true)}
+function caretMoved(){if(document.activeElement!==ed||!cur)return;const l=lineOfPos(selS());if(l===caretLine)return;caretLine=l;
+  if(winOn())winCover(l);setCursorLine(l,true,true)}
 document.addEventListener('selectionchange',caretMoved);
 ed.addEventListener('keyup',caretMoved);
 // Page Up / Page Down in the program: move the cursor one screen ourselves. The browser's own version can scroll the whole
 // outer page sideways when the backplot sits inside the SHM site (that page is wider than the window).
 ed.addEventListener('keydown',e=>{
   if((e.key!=='PageDown'&&e.key!=='PageUp')||e.altKey||e.metaKey)return;e.preventDefault();
-  const dir=e.key==='PageDown'?1:-1,page=Math.max(1,Math.floor(ed.clientHeight/LH)-1),a=ed.selectionStart,b=ed.selectionEnd;
-  const pos=e.shiftKey?(dir>0?b:a):ed.selectionStart,ln=lineOfPos(pos),col=pos-lineStarts[ln];
+  const dir=e.key==='PageDown'?1:-1,page=Math.max(1,Math.floor(scrH()/LH)-1),a=selS(),b=selE();
+  const pos=e.shiftKey?(dir>0?b:a):selS(),ln=lineOfPos(pos),col=pos-lineStarts[ln];
   const nl=Math.max(0,Math.min(liveLines.length-1,ln+dir*page)),np=lineStarts[nl]+Math.min(col,liveLines[nl].length);
-  ed.scrollTop=Math.max(0,ed.scrollTop+dir*page*LH);
-  try{if(e.shiftKey)ed.setSelectionRange(Math.min(a,np),Math.max(b,np));else ed.setSelectionRange(np,np)}catch(_){}
+  setScr(Math.max(0,scrTop()+dir*page*LH));
+  if(e.shiftKey)setSel(Math.min(a,np),Math.max(b,np));else setSel(np,np);
   caretMoved()});
 // safety net: if a key press in here scrolls the outer SHM page sideways, put it back
 if(window.parent!==window){let keyT=0;document.addEventListener('keydown',()=>{keyT=performance.now()},true);
   try{window.parent.addEventListener('scroll',()=>{const P=window.parent;if(P.scrollX&&performance.now()-keyT<600)P.scrollTo(0,P.scrollY)},{passive:true})}catch(_){}}ed.addEventListener('mouseup',caretMoved);
 let editTimer=0;
-function markEdited(){$('editedTag').hidden=getText()===origText}
-ed.addEventListener('input',()=>{stop();setLive(getText());rFrom=rTo=0;renderRows(true);markEdited();clearTimeout(editTimer);editTimer=setTimeout(applyEdit,liveLines.length>30000?1500:500)});
+/* Edited? Joining 176,000 lines to compare them is 20-30 ms, far too much to do on every keystroke, so the
+   character count (kept by relive) rules it out first - any real edit changes it. */
+function markEdited(){$('editedTag').hidden=liveChars===origText.length&&getText()===origText}
+function afterEdit(){rFrom=rTo=0;renderRows(true);markEdited();clearTimeout(editTimer);editTimer=setTimeout(applyEdit,liveLines.length>30000?1500:500)}
+ed.addEventListener('input',()=>{stop();
+  if(winOn()){const w=ed.value.split('\n');            // only the window is re-read, never the whole program
+    if(w.length>50000)liveLines=liveLines.slice(0,winFrom).concat(w,liveLines.slice(winTo));
+    else liveLines.splice(winFrom,winTo-winFrom,...w);
+    winTo=winFrom+w.length;relive()}
+  else setLive(getText());
+  afterEdit()});
 function applyEdit(){const camS=JSON.stringify(cam),cl=lineOfPos(selS()),foc=document.activeElement===ed;
   load(getText(),null,{keep:true});Object.assign(cam,JSON.parse(camS));if(foc){caretLine=cl;setCursorLine(cl,true,true)}req()}
 $('btnCopy').onclick=()=>{const b=$('btnCopy'),ok=()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)},fb=()=>{ed.focus();ed.select();b.textContent='Press Ctrl+C';setTimeout(()=>b.textContent='Copy',2500)};
   try{navigator.clipboard.writeText(getText()).then(ok,fb)}catch(e){fb()}};
-$('btnRevert').onclick=()=>{if(getText()===origText)return;const camS=JSON.stringify(cam);const t=origText;if(edPend!=null)edPend=t;else ed.value=t;load(t,null,{keep:true});origText=t;markEdited();Object.assign(cam,JSON.parse(camS));req()};
+$('btnRevert').onclick=()=>{if(getText()===origText)return;const camS=JSON.stringify(cam);const t=origText;
+  if(edPend!=null)edPend=t;else if(!bigProg())ed.value=t;
+  load(t,null,{keep:true});
+  if(winOn()){winFrom=winTo=-1;setWin(Math.max(0,caretLine),true)}
+  origText=t;markEdited();Object.assign(cam,JSON.parse(camS));req()};
 /* ---------------- Find / replace (like CIMCO / Code Expert) ---------------- */
 let CW=0;const hitsEl=$('hits'),fbar=$('fbar'),fFind=$('fFind'),fRep=$('fRep'),fCountEl=$('fCount');
 function charW(){if(!CW){const p=document.createElement('span');p.style.cssText='position:absolute;visibility:hidden;white-space:pre';p.textContent='0'.repeat(80);rowsEl.appendChild(p);CW=p.getBoundingClientRect().width/80*(rowsEl.offsetWidth/(rowsEl.getBoundingClientRect().width||rowsEl.offsetWidth)||1);p.remove()}return CW}
@@ -1307,10 +1395,14 @@ function openFind(rep){
   fBuild();fCount();rFrom=rTo=0;renderRows(true)}
 function closeFind(){F.on=false;fbar.hidden=true;F.undoText=null;$('fUndo').hidden=true;F.cur=-1;hitsEl.innerHTML='';fCount('')}
 function editRange(s,e,text){   // goes through the browser's edit history so Ctrl+Z undoes it
-  showEd();
-  const back=document.activeElement;ed.focus({preventScroll:true});ed.setSelectionRange(s,e);let ok=false;
+  showEd();if(winOn())winCover(lineOfPos(s));
+  const back=document.activeElement;ed.focus({preventScroll:true});
+  const a=s-winBase,b=e-winBase;
+  if(a<0||b>ed.value.length){const t=getText();setText(t.slice(0,s)+text+t.slice(e));   // outside the window
+    if(back&&back!==ed&&back.focus)back.focus({preventScroll:true});return}
+  ed.setSelectionRange(a,b);let ok=false;
   try{ok=text?document.execCommand('insertText',false,text):document.execCommand('delete')}catch(err){}
-  if(!ok){ed.setRangeText(text,s,e,'end');ed.dispatchEvent(new Event('input'))}
+  if(!ok){ed.setRangeText(text,a,b,'end');ed.dispatchEvent(new Event('input'))}
   if(back&&back!==ed&&back.focus)back.focus({preventScroll:true})}
 function fReplaceOne(){
   fFlush();if(F.dirty)fBuild();if(!F.starts.length){fCount();return}
@@ -1326,11 +1418,14 @@ function fReplaceAll(){
   setScr(st,sl);syncLayer();fBuild();F.cur=-1;rFrom=rTo=0;renderRows(true);
   {const p=lineStarts[Math.min(ln,lineStarts.length-1)]||0;setSel(p,p)}
   fCount(`Replaced ${n.toLocaleString()}`)}
-function setText(t){F.own=true;if(edPend!=null)edPend=t;else ed.value=t;ed.dispatchEvent(new Event('input'));F.own=false}
+function setText(t){F.own=true;
+  if(edPend!=null){edPend=t;setLive(t);afterEdit()}
+  else if(bigProg()){stop();setLive(t);if(winOn()){winFrom=winTo=-1;setWin(Math.max(0,caretLine),true)}afterEdit()}
+  else{ed.value=t;ed.dispatchEvent(new Event('input'))}
+  F.own=false}
 ed.addEventListener('input',()=>{if(!F.own&&F.undoText!=null){F.undoText=null;$('fUndo').hidden=true}});   // any later edit by hand ends the Undo offer
 $('fUndo').onclick=()=>{if(F.undoText==null)return;const st=scrTop(),sl=scrLeft();setText(F.undoText);F.undoText=null;$('fUndo').hidden=true;
   setScr(st,sl);syncLayer();fBuild();rFrom=rTo=0;renderRows(true);fCount('Undone')};
-$('btnEdit').onclick=()=>{parkEd();renderRows(true)};
 $('btnFind').onclick=()=>F.on?closeFind():openFind(false);
 $('fClose').onclick=closeFind;$('fNext').onclick=()=>fGo(1);$('fPrev').onclick=()=>fGo(-1);
 $('fRepOne').onclick=fReplaceOne;$('fRepAll').onclick=fReplaceAll;
@@ -1904,7 +1999,7 @@ function showTab(t){if(t===tab)return;
   $('p-program').hidden=t!=='program';$('tabbody').hidden=t==='program';
   ['check','tools','stats','setup'].forEach(k=>$('p-'+k).hidden=k!==t);
   if(t==='stats')ensureSteps();
-  if(t==='program'){measureLH();if(edHidden)sizeSpacer();setScr(edTop,edLeft);syncLayer();rFrom=rTo=0;renderRows(true);lastLine=-2;req()}
+  if(t==='program'){measureLH(true);if(edHidden)sizeSpacer();setScr(edTop,edLeft);syncLayer();rFrom=rTo=0;renderRows(true);lastLine=-2;req()}
   else $('tabbody').scrollTop=0}
 document.querySelectorAll('.tabs button[data-t]').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.t)));
 $('views').addEventListener('click',e=>{const v=e.target.dataset.v;if(!v)return;const V={iso:[-Math.PI/4,.62],top:[0,Math.PI/2],front:[0,0],right:[-Math.PI/2,0]};if(V[v]){cam.R=viewFromYP(V[v][0],V[v][1]);document.querySelectorAll('#views button').forEach(b=>b.classList.toggle('on',b.dataset.v===v))}fit()});
