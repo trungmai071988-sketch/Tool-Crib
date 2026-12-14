@@ -120,6 +120,7 @@ button{cursor:pointer}
 .mini{border:1px solid var(--line);background:var(--bg);border-radius:5px;padding:3px 9px;font-size:12px;color:var(--muted)}
 .mini:hover{color:var(--ink);border-color:var(--muted)}
 #btnRevert{display:none}
+#btnEdit.on{background:var(--accent);color:#06181d;border-color:var(--accent)}
 /* Find / replace bar (Ctrl+F, Ctrl+H, F3) */
 .fbar{display:flex;flex-direction:column;gap:6px;padding:7px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
 .fbar[hidden]{display:none}
@@ -324,7 +325,7 @@ td.n{font-family:var(--f-mono);font-size:13px;text-align:right}
       <button data-t="setup" role="tab">Setup</button>
     </div>
     <section class="pp" id="p-program">
-      <div class="pp-head"><span class="tag" id="editedTag" hidden>Edited</span><span class="pp-pos" id="lineInfo"></span><label><input type="checkbox" id="tFollow" checked> Follow</label><button class="mini" id="btnFind" title="Find and replace (Ctrl+F)">Find</button><button class="mini" id="btnRevert" title="Throw away your edits and go back to the loaded program">Revert</button><button class="mini" id="btnCopy" title="Copy the whole program">Copy</button></div>
+      <div class="pp-head"><span class="tag" id="editedTag" hidden>Edited</span><span class="pp-pos" id="lineInfo"></span><label><input type="checkbox" id="tFollow" checked> Follow</label><button class="mini" id="btnEdit" hidden title="Turn typing on for this big program. The whole program goes into a text box, which makes scrolling and playback slower until you turn it off again.">Edit</button><button class="mini" id="btnFind" title="Find and replace (Ctrl+F)">Find</button><button class="mini" id="btnRevert" title="Throw away your edits and go back to the loaded program">Revert</button><button class="mini" id="btnCopy" title="Copy the whole program">Copy</button></div>
       <div class="fbar" id="fbar" hidden>
         <div class="frow"><input id="fFind" type="text" placeholder="Find" spellcheck="false" autocomplete="off" aria-label="Find"><button class="mini fnav" id="fPrev" title="Find previous (Shift+F3 or Shift+Enter)" aria-label="Find previous">▲</button><button class="mini fnav" id="fNext" title="Find next (F3 or Enter)" aria-label="Find next">▼</button><span class="fcount" id="fCount" role="status"></span><button class="mini fnav" id="fClose" title="Close (Esc)" aria-label="Close find">✕</button></div>
         <div class="frow"><input id="fRep" type="text" placeholder="Replace with" spellcheck="false" autocomplete="off" aria-label="Replace with"><button class="mini" id="fRepOne" title="Replace this one and go to the next (Enter in the Replace box)">Replace</button><button class="mini" id="fRepAll" title="Replace every match in the program">Replace all</button><button class="mini" id="fUndo" hidden title="Put back everything Replace all changed">Undo</button><label><input type="checkbox" id="fCase"> Match case</label><label title="T1 finds T1 but not T12. Z3 finds Z3 and Z3. but not Z3.5"><input type="checkbox" id="fWord"> Whole word</label></div>
@@ -464,7 +465,7 @@ function parse(src){
   const pts=[],moves=[],issues=[],tools=[];
   const lineToMove=new Int32Array(lines.length).fill(-1),stops=[];   // stops: [move index it stops before, line, 0|1] for M00 / M01
   const S={x:0,y:0,z:0,kx:false,ky:false,kz:false,abs:true,units:null,plane:17,motion:null,F:0,S:0,spin:false,
-    T:null,nextT:null,len:false,lenWarned:false,r98:true,cyc:null,feedMode:94,tool:null,
+    T:null,nextT:null,len:false,lenWarned:false,r98:true,cyc:null,preCyc:null,cycRestored:false,feedMode:94,tool:null,
     planeSeen:false,planeLine:-1,planeTool:-1,comp:40,compLine:-1,D:null,H:null,cool:false,wo:null,woFirst:null,absLine:-1,absG28:false,dir:0,sLine:-1,fLine:-1};
   const woExp=cfg.woExp==null||cfg.woExp==='G54'?'G54':cfg.woExp==='any'?null:cfg.woExp;   // work offset the job is expected to use
   const keyCount={},toolDesc={},opNames={};let sawEnd=false,progName='',lastComment='',lastCommentLine=-9,compNoted=false;
@@ -605,7 +606,7 @@ function parse(src){
 
     let nonModal=null,cycleSet=false;
     for(const g of G){
-      if(g===0||g===1||g===2||g===3)S.motion=g;
+      if(g===0||g===1||g===2||g===3){S.motion=g;S.cycRestored=false}
       else if(g===4||g===10||g===28||g===30||g===53||g===92||g===65)nonModal=g;
       else if(g===17||g===18||g===19){
         if(!S.planeSeen&&g!==17&&!sawCut)add('warn',li,`Program starts in G${g}. Most programs start in G17 — check the safe-start line`,null,'plane');
@@ -626,8 +627,8 @@ function parse(src){
         if(lab!==exp)add('err',li,`${lab} here, but this program uses ${exp}. A different work offset can crash the machine. Make sure ${lab} is meant to be here and is set at the machine`,null,'wo');
         else if(S.wo&&S.wo!==lab)add('err',li,`Work offset changes back to ${lab} here (was ${S.wo})`,null,'wo');
         S.wo=lab}
-      else if(g===80){S.cyc=null;if(S.motion>=73)S.motion=null}
-      else if(g===73||g===74||g===76||(g>=81&&g<=89)){S.motion=g;cycleSet=true}
+      else if(g===80){S.cyc=null;if(S.motion>=73){S.motion=S.preCyc;S.cycRestored=S.preCyc!==null}}
+      else if(g===73||g===74||g===76||(g>=81&&g<=89)){if(S.motion!==null&&S.motion<73)S.preCyc=S.motion;S.motion=g;cycleSet=true}
       else if(g===90){S.abs=true;S.absG28=false}else if(g===91){S.abs=false;S.absLine=li;S.absG28=G.includes(28)||G.includes(30)}
       else if(g===90.1||g===91.1){}
       else if(g===94)S.feedMode=94;else if(g===95){S.feedMode=95;add('info',li,'G95 feed per rev — cycle time estimate assumes per-minute feeds','g95')}
@@ -727,6 +728,7 @@ function parse(src){
     if(S.motion===null){if(has){add('warn',li,'Axis move with no motion mode (G0/G1) active — not plotted');}continue}
     if((S.motion===0||S.motion===1)&&!G.some(g=>g===41||g===42||g===2||g===3)){const ijk=['I','J','K'].filter(L=>w[L]);if(ijk.length)add('warn',li,`${ijk.join(', ')} on a straight G${S.motion} move — I/J/K belong on arcs (G2/G3). Typo?`,null,'syntax')}
     if(S.motion===0||S.motion===1){
+      if(has&&S.cycRestored){S.cycRestored=false;once('g80mode','info',li,`Axis move after G80 with no G0/G1 — plotted as G${S.motion}, carried over from before the drill cycle. Controls differ on this; write G${S.motion} on the line to be sure.`,'cycle')}
       if(has){lineTo(S.motion,tx,ty,tz,li,ta,tb,tc);setRot();if(w.X){S.x=tx;S.kx=true}if(w.Y){S.y=ty;S.ky=true}if(w.Z){S.z=tz;S.kz=true}}
     }else if(S.motion===2||S.motion===3){
       if(has||w.I||w.J||w.K||w.R){
@@ -1163,7 +1165,19 @@ let edHidden=true,maxLen=0;
 // Clicking the listing used to drop the whole program into the real edit box (4 MB / 182,000 lines on a DNC file).
 // The browser then does per-line work on that box for the rest of the session, so everything stays slow until reload.
 // Past this many lines the listing stays virtual: a click jumps the backplot to that line instead of opening the editor.
-const BIG_ED=50000;const edTooBig=()=>liveLines.length>BIG_ED;
+const BIG_ED=50000;let bigEdit=false;
+const edBig=()=>liveLines.length>BIG_ED;const edTooBig=()=>edBig()&&!bigEdit;
+function syncEditBtn(){const b=$('btnEdit');if(!b)return;b.hidden=!edBig();
+  b.textContent=bigEdit?'Fast':'Edit';b.classList.toggle('on',bigEdit);
+  b.title=bigEdit?'Go back to the fast listing. Typing turns off; your edits are kept.'
+    :'Turn typing on for this big program. The whole program goes into a text box, which makes scrolling and playback slower until you turn it off again.';}
+function setBigEdit(on){
+  if(on===bigEdit)return;
+  bigEdit=on;
+  if(on){showEd();ed.focus({preventScroll:true});}
+  else{hideEd();if(edPend==null){edPend=ed.value;ed.value=''}}
+  syncEditBtn();
+}
 // program text waiting to go into the edit box: putting 4 MB into it takes seconds, so it only happens the first time you edit
 let edPend=null;
 const getText=()=>edPend!=null?edPend:ed.value;
@@ -1176,7 +1190,8 @@ const boxH={vs:0,ed:0};try{new ResizeObserver(es=>{for(const e of es)boxH[e.targ
 const scrH=()=>(edHidden?boxH.vs||vs.clientHeight:boxH.ed||ed.clientHeight)||400,scrW=()=>(edHidden?vs.clientWidth:ed.clientWidth)||400;
 function setScr(t,l){const el=edHidden?vs:ed;if(t!=null)el.scrollTop=t;if(l!=null)el.scrollLeft=l}
 const edTopNow=scrTop,edLeftNow=scrLeft;
-function sizeSpacer(){vSp.style.height=(liveLines.length*RH+2)+'px';vSp.style.width=Math.ceil(numW+maxLen*(charW()||8.4)+40)+'px'}
+function sizeSpacer(){try{syncEditBtn()}catch(e){}
+  vSp.style.height=(liveLines.length*RH+2)+'px';vSp.style.width=Math.ceil(numW+maxLen*(charW()||8.4)+40)+'px'}
 function hideEd(){if(edHidden)return;const line=ed.scrollTop/LH,l=ed.scrollLeft;edHidden=true;if(document.activeElement===ed)ed.blur();
   codeBox.classList.remove('editing');LH=RH;sizeSpacer();vs.scrollTop=line*RH;vs.scrollLeft=l;syncLayer();rFrom=rTo=0;renderRows(true);if(lastLine>=0)hlbar.style.transform=`translateY(${(lastLine*LH).toFixed(3)}px)`}
 function showEd(){if(!edHidden)return;fillEd();const line=vs.scrollTop/RH,l=vs.scrollLeft;codeBox.classList.add('editing');edHidden=false;measureLH();
@@ -1321,6 +1336,7 @@ function setText(t){F.own=true;if(edPend!=null)edPend=t;else ed.value=t;ed.dispa
 ed.addEventListener('input',()=>{if(!F.own&&F.undoText!=null){F.undoText=null;$('fUndo').hidden=true}});   // any later edit by hand ends the Undo offer
 $('fUndo').onclick=()=>{if(F.undoText==null)return;const st=scrTop(),sl=scrLeft();setText(F.undoText);F.undoText=null;$('fUndo').hidden=true;
   setScr(st,sl);syncLayer();fBuild();rFrom=rTo=0;renderRows(true);fCount('Undone')};
+$('btnEdit').onclick=()=>setBigEdit(!bigEdit);
 $('btnFind').onclick=()=>F.on?closeFind():openFind(false);
 $('fClose').onclick=closeFind;$('fNext').onclick=()=>fGo(1);$('fPrev').onclick=()=>fGo(-1);
 $('fRepOne').onclick=fReplaceOne;$('fRepAll').onclick=fReplaceAll;
@@ -1550,7 +1566,7 @@ $('p-stats').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches
 $('p-stats').addEventListener('click',e=>{if(e.target.closest('label.diain'))return;const r=e.target.closest('tr[data-m]');if(r&&r.dataset.m!==''&&+r.dataset.m>=0){stop();prog=+r.dataset.m;manualUntil=0;req()}});
 
 let source='';
-function load(text,name,opts){opts=opts||{};showMStop(null);text=String(text).replace(/^\uFEFF/,'').replace(/\n\r\r|\r\n|\n\r|\r\r|\r|\n/g,'\n');
+function load(text,name,opts){opts=opts||{};showMStop(null);bigEdit=false;text=String(text).replace(/^\uFEFF/,'').replace(/\n\r\r|\r\n|\n\r|\r\r|\r|\n/g,'\n');
   source=text;store.set('bp-src',text.length<1.5e6?text:'');stop();
   cur=parse(text);dataId++;prog=cur.moves.length;lastLine=-2;lastDro='';cursorLine=-1;cursorProg=-1;
   const b=cur.stats.bb;cur.c0=cur.moves.length?[(b[0]+b[3])/2,(b[1]+b[4])/2,(b[2]+b[5])/2]:[0,0,0];
